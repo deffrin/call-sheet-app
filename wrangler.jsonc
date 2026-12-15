@@ -1,5 +1,7 @@
 {
   "name": "call-sheet",
+  "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./public" }
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "./public", "binding": "ASSETS" }
 }

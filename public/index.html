@@ -64,6 +64,14 @@ nav.tabs a[aria-current=page] span{color:inherit;opacity:.65}
 .empty b{display:block;color:var(--ink);font-size:17px;margin-bottom:4px}
 form .f{display:block;margin-bottom:14px}
 form .f>span{display:block;font-size:14px;font-weight:600;margin:0 0 6px 4px}
+textarea{width:100%;border-radius:16px;border:1px solid var(--line);background:var(--soft);padding:12px 14px;font-size:16px;resize:vertical;min-height:160px}
+textarea:focus{outline:2px solid var(--lavd);background:var(--card)}
+.imp{display:flex;gap:12px;align-items:flex-start;background:var(--card);border-radius:20px;padding:14px;margin-bottom:10px}
+.imp input[type=checkbox]{width:22px;height:22px;min-height:0;margin-top:3px;flex:none;accent-color:var(--btn)}
+.imp .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.spin{width:16px;height:16px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
 input,select{width:100%;min-height:48px;border-radius:16px;border:1px solid var(--line);background:var(--soft);padding:10px 14px;font-size:16px}
 input:focus,select:focus{outline:2px solid var(--lavd);outline-offset:0;background:var(--card)}
 .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
@@ -173,7 +181,7 @@ input:focus,select:focus{outline:2px solid var(--lavd);outline-offset:0;backgrou
         <div class="num">2</div>
         <h1>Scenes</h1>
         <p>Add each scene with its time, then find cast and give each one their own call time.</p>
-        <div class="row"><button class="btn" id="addScene" type="button">+ Add scene</button><button class="btn light" id="addCastTop" type="button">+ Add cast</button></div>
+        <div class="row"><button class="btn" id="addScene" type="button">+ Add scene</button><button class="btn light" id="addCastTop" type="button">+ Add cast</button><button class="btn light" id="importBtn" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.6L18 9l-4.2 1.4L12 15l-1.8-4.6L6 9l4.2-1.4z"/><path d="M19 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>Import from text</button></div>
       </div>
       <div id="sceneList"></div>
     </section>
@@ -241,6 +249,26 @@ input:focus,select:focus{outline:2px solid var(--lavd);outline-offset:0;backgrou
     <label class="f"><span>Name</span><input id="cName" required placeholder="Actor's name"></label>
     <label class="f"><span>Character</span><input id="cChar" required placeholder="Character they play"></label>
     <div class="actions"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn" type="submit">Add cast</button></div>
+  </form>
+</div>
+
+<!-- Import sheet -->
+<div class="ov" id="ovImport" role="dialog" aria-modal="true" aria-labelledby="impT">
+  <form class="sheet" id="impForm" autocomplete="off" style="width:min(680px,100%)">
+    <header><h2 id="impT">Import scenes from text</h2><button class="icon" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div id="impStep1">
+      <p class="sub" style="margin:0 4px 12px">Paste a schedule, a call sheet or rough notes. AI pulls out scene numbers, descriptions, times and cast, and you check everything before it's added.</p>
+      <label class="f"><span>Text</span><textarea id="impText" rows="9" placeholder="Mon 1 June, Kochi&#10;Sc 320 - Malini talks about the struggles in life, 12pm&#10;Mamitha (Malini) call 11am, Nivin (Arun) 11:30"></textarea></label>
+      <label class="f" id="impPassWrap" hidden><span>Import passcode</span><input id="impPass" type="password" autocomplete="off"></label>
+      <p class="hint" id="impErr" role="alert" style="color:light-dark(#b42318,#ff9b8f)"></p>
+      <div class="actions"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn" type="submit" id="impGo">Find scenes</button></div>
+    </div>
+    <div id="impStep2" hidden>
+      <label class="f"><span>Add to shoot day</span><select id="impDay"></select></label>
+      <p class="hint" id="impNotes" style="margin:-6px 4px 12px"></p>
+      <div id="impList"></div>
+      <div class="actions"><button class="btn ghost" type="button" id="impBack">Back</button><button class="btn" type="button" id="impSave">Add scenes</button></div>
+    </div>
   </form>
 </div>
 
@@ -613,6 +641,89 @@ function sharedView(){
   document.title = `Call sheet: ${sh.n}`;
   return true;
 }
+
+/* ---------- AI import ---------- */
+let imp = null; // {scenes, notes}
+const PASS_KEY = "callsheet.importPass";
+function openImport(){
+  $("#impStep1").hidden = false; $("#impStep2").hidden = true; $("#impErr").textContent = "";
+  try { const p = localStorage.getItem(PASS_KEY); if (p) { $("#impPass").value = p; $("#impPassWrap").hidden = false; } } catch(e) {}
+  openOv("#ovImport", "#impText");
+}
+$("#importBtn").addEventListener("click", openImport);
+const okTime = t => /^\d{2}:\d{2}$/.test(t || "") ? t : "";
+const okDate = d => /^\d{4}-\d{2}-\d{2}$/.test(d || "") ? d : "";
+$("#impForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  if (!$("#impStep2").hidden) return;
+  const text = $("#impText").value.trim();
+  if (!text) { $("#impErr").textContent = "Paste some text first."; return; }
+  const go = $("#impGo"); go.disabled = true; go.innerHTML = `<span class="spin" aria-hidden="true"></span>Reading…`; $("#impErr").textContent = "";
+  try {
+    const headers = {"content-type":"application/json"};
+    const pass = $("#impPass").value; if (pass) headers["x-passcode"] = pass;
+    const res = await fetch("/api/import-scenes", {method:"POST", headers, body: JSON.stringify({text, today: todayStr()})});
+    let data = null; try { data = await res.json(); } catch(err) {}
+    if (res.status === 401) { $("#impPassWrap").hidden = false; $("#impErr").textContent = pass ? "That passcode didn't work." : "Enter the import passcode."; $("#impPass").focus(); return; }
+    if (!res.ok || !data || !Array.isArray(data.scenes)) { $("#impErr").textContent = data?.message || "AI import only works in the deployed app (it needs the Cloudflare Worker)."; return; }
+    if (pass) { try { localStorage.setItem(PASS_KEY, pass); } catch(err) {} }
+    if (!data.scenes.length) { $("#impErr").textContent = data.notes || "No scenes found in that text."; return; }
+    imp = {notes: String(data.notes || ""), scenes: data.scenes.map(x => ({
+      on: true, number: String(x.number || "").replace(/^#/,"").trim(), desc: String(x.description || "").trim(), time: okTime(x.time),
+      date: okDate(x.date), location: String(x.location || "").trim(),
+      cast: (Array.isArray(x.cast) ? x.cast : []).map(c => ({name: String(c.name || c.character || "").trim(), character: String(c.character || "").trim(), call: okTime(c.call)})).filter(c => c.name)
+    })).filter(x => x.number || x.desc)};
+    showReview();
+  } catch(err) {
+    $("#impErr").textContent = "Couldn't reach the import service. AI import works in the deployed app, not in this preview.";
+  } finally { go.disabled = false; go.textContent = "Find scenes"; }
+});
+function showReview(){
+  const hasDates = imp.scenes.some(x => x.date);
+  const days = sortDays();
+  const opts = [];
+  if (hasDates || !days.length) opts.push(`<option value="__text">${hasDates ? "Use the dates in the text (adds days if needed)" : "New shoot day today"}</option>`);
+  days.forEach(d => opts.push(`<option value="${esc(d.id)}">${esc(fShort(d.date))}, ${esc(d.location.split(",")[0])}</option>`));
+  $("#impDay").innerHTML = opts.join("");
+  $("#impNotes").textContent = imp.notes;
+  $("#impList").innerHTML = `<div class="label" style="margin-top:0">Found ${imp.scenes.length} scene${imp.scenes.length===1?"":"s"}. Untick any you don't want.</div>` + imp.scenes.map((x,i) => `<label class="imp">
+    <input type="checkbox" data-i="${i}" ${x.on ? "checked" : ""} aria-label="Include scene ${esc(x.number)}">
+    <div class="grow" style="flex:1">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="chip p">Scene #${esc(x.number || "?")}</span><span class="sub">${x.time ? "Scene time " + esc(fTime(x.time)) : "No scene time"}</span>${x.date ? `<span class="chip m">${esc(fShort(x.date))}</span>` : ""}</div>
+      <b style="display:block;margin-top:6px">${esc(x.desc || "No description")}</b>
+      ${x.location ? `<div class="sub">${esc(x.location)}</div>` : ""}
+      <div class="meta">${x.cast.length ? x.cast.map(c => `<span class="chip l">${esc(c.name)}${c.character ? " as " + esc(c.character) : ""}${c.call ? " · " + esc(fTime(c.call)) : ""}</span>`).join("") : `<span class="sub">No cast found</span>`}</div>
+    </div></label>`).join("");
+  $("#impStep1").hidden = true; $("#impStep2").hidden = false;
+}
+$("#impList").addEventListener("change", e => { const i = e.target.dataset.i; if (i != null) imp.scenes[+i].on = e.target.checked; });
+$("#impBack").addEventListener("click", () => { $("#impStep1").hidden = false; $("#impStep2").hidden = true; });
+$("#impSave").addEventListener("click", () => {
+  const pick = imp.scenes.filter(x => x.on);
+  if (!pick.length) { toast("Tick at least one scene"); return; }
+  const target = $("#impDay").value;
+  const findCast = c => S.cast.find(k => k.name.toLowerCase() === c.name.toLowerCase() && (!c.character || !k.character || k.character.toLowerCase() === c.character.toLowerCase()));
+  const dayFor = x => {
+    if (target !== "__text") return target;
+    const date = x.date || todayStr();
+    let d = S.days.find(k => k.date === date && (!x.location || k.location.toLowerCase() === x.location.toLowerCase())) || S.days.find(k => k.date === date);
+    if (!d) { d = {id:uid(), date, location: x.location || "Location to be confirmed", call: ""}; S.days.push(d); }
+    return d.id;
+  };
+  pick.forEach(x => {
+    const dayId = dayFor(x);
+    const cast = [];
+    x.cast.forEach(c => {
+      let k = findCast(c);
+      if (!k) { k = {id:uid(), name:c.name, character:c.character || "—"}; S.cast.push(k); }
+      if (!cast.some(y => y.castId === k.id)) cast.push({castId:k.id, call:c.call});
+    });
+    S.scenes.push({id:uid(), dayId, number: x.number || "?", desc: x.desc, time: x.time, cast});
+  });
+  S.days.forEach(d => { if (!d.call) { const calls = S.scenes.filter(s => s.dayId === d.id).flatMap(s => s.cast.map(c => c.call)).filter(Boolean).sort(); d.call = calls[0] || "07:00"; } });
+  closeOv($("#ovImport")); $("#impText").value = ""; imp = null;
+  touched(); location.hash = "scenes"; toast(`${pick.length} scene${pick.length===1?"":"s"} added`);
+});
 
 document.addEventListener("click", e => { const a = e.target.closest("[data-act]"); if (!a) return; if (a.dataset.act === "day") openDay(); else if (a.dataset.act === "scene") openScene(); });
 if (!sharedView()) { route(); renderAll(); loadPlaces(); }

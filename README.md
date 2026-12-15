@@ -1,7 +1,10 @@
 # Call Sheet
 
-A static web app that tells everyone on a film shoot where to be and when.
+A web app that tells everyone on a film shoot where to be and when.
 No database: everything is saved in the browser's localStorage.
+
+It's a Cloudflare Worker that serves the static app in `public/` and has one API route,
+`/api/import-scenes`, which uses Claude to turn pasted text into scenes (`src/worker.js`).
 
 Screens: Shoot Day, Scenes, My Call Sheet (navigation at the top, hash routes #shoot-day, #scenes, #my-call-sheet).
 
@@ -9,13 +12,19 @@ Screens: Shoot Day, Scenes, My Call Sheet (navigation at the top, hash routes #s
 
 There is no build step. The app is the single file `public/index.html`.
 
-Option A, Cloudflare's local server (closest to production):
+Option A, Cloudflare's local server (closest to production, and needed for AI import):
 
-    npx wrangler dev
+    npm install
+    npm run dev
 
-Then open http://localhost:8787. Wrangler is downloaded on first run.
+Then open http://localhost:8787. For AI import in dev, create a `.dev.vars` file in the
+repo root (it's git-ignored):
 
-Option B, any static server:
+    ANTHROPIC_API_KEY=sk-ant-...
+    # optional
+    IMPORT_PASSCODE=pick-a-passcode
+
+Option B, any static server (everything except AI import):
 
     npx http-server public -p 8080 -c-1
     # or
@@ -35,13 +44,41 @@ Notes for dev:
 
 ## Deploy to Cloudflare
 
-Option A, Workers static assets (CLI):
+Option A, CLI:
 
-    npm i -g wrangler
-    wrangler login
-    wrangler deploy
+    npm install
+    npx wrangler login
+    npx wrangler secret put ANTHROPIC_API_KEY
+    npx wrangler secret put IMPORT_PASSCODE   # optional, recommended
+    npm run deploy
 
-Option B, Cloudflare Pages (dashboard): Workers & Pages > Create > Pages > Upload assets, and upload the `public` folder.
+Option B, dashboard with Git: Workers & Pages > Create > Import a repository, pick this repo.
+Build command: none. Deploy command: `npx wrangler deploy`. Then add the secrets under
+the Worker's Settings > Variables and Secrets. Every push to `main` deploys.
+
+## AI import (Import from text, on the Scenes screen)
+
+Paste a schedule or notes. The Worker sends it to Claude (`claude-opus-5-5`, structured JSON output),
+which returns scenes with number, description, scene time, date, location, and cast with
+character and call time. You review and untick scenes before they're added. Cast are matched
+to existing cast by name; new names are added. Scenes with dates go to matching shoot days,
+and missing days are created.
+
+Secrets (set with `wrangler secret put`, or in the dashboard):
+- `ANTHROPIC_API_KEY` (required for import). Get one at https://console.anthropic.com.
+  Each import is one API call and is billed to that key.
+- `IMPORT_PASSCODE` (optional). When set, the app asks for this passcode before importing,
+  so strangers who find your URL can't use your API key. The browser remembers it.
+
+Text is limited to 20,000 characters per import. Nothing is stored on the server.
+
+## Share and print
+
+On My Call Sheet, pick a name, then:
+- Share opens the phone's share sheet with a text version and a link (or copies them).
+- Copy link gives a link that opens a read-only copy of that person's call sheet. The data
+  travels inside the link, so no database is needed; send a new link if times change.
+- Print uses a clean print layout. Choose "Save as PDF" in the print dialog for a PDF.
 
 ## Google location autocomplete
 
