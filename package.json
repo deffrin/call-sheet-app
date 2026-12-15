@@ -6,10 +6,7 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"
   },
-  "dependencies": {
-    "@anthropic-ai/sdk": "^1.21.0"
-  },
   "devDependencies": {
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.86.0"
   }
 }
