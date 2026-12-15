@@ -671,7 +671,7 @@ $("#impForm").addEventListener("submit", async e => {
     imp = {notes: String(data.notes || ""), scenes: data.scenes.map(x => ({
       on: true, number: String(x.number || "").replace(/^#/,"").trim(), desc: String(x.description || "").trim(), time: okTime(x.time),
       date: okDate(x.date), location: String(x.location || "").trim(),
-      cast: (Array.isArray(x.cast) ? x.cast : []).map(c => ({name: String(c.name || c.character || "").trim(), character: String(c.character || "").trim(), call: okTime(c.call)})).filter(c => c.name)
+      cast: (Array.isArray(x.cast) ? x.cast : []).map(c => ({name: String(c.name || c.character || "").trim(), character: String(c.character || "").trim(), call: okTime(c.call), charOnly: !String(c.name || "").trim()})).filter(c => c.name)
     })).filter(x => x.number || x.desc)};
     showReview();
   } catch(err) {
@@ -692,7 +692,7 @@ function showReview(){
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="chip p">Scene #${esc(x.number || "?")}</span><span class="sub">${x.time ? "Scene time " + esc(fTime(x.time)) : "No scene time"}</span>${x.date ? `<span class="chip m">${esc(fShort(x.date))}</span>` : ""}</div>
       <b style="display:block;margin-top:6px">${esc(x.desc || "No description")}</b>
       ${x.location ? `<div class="sub">${esc(x.location)}</div>` : ""}
-      <div class="meta">${x.cast.length ? x.cast.map(c => `<span class="chip l">${esc(c.name)}${c.character ? " as " + esc(c.character) : ""}${c.call ? " · " + esc(fTime(c.call)) : ""}</span>`).join("") : `<span class="sub">No cast found</span>`}</div>
+      <div class="meta">${x.cast.length ? x.cast.map(c => `<span class="chip l">${c.charOnly ? esc(c.character) : esc(c.name) + (c.character ? " as " + esc(c.character) : "")}${c.call ? " · " + esc(fTime(c.call)) : ""}</span>`).join("") : `<span class="sub">No cast found</span>`}</div>
     </div></label>`).join("");
   $("#impStep1").hidden = true; $("#impStep2").hidden = false;
 }
@@ -702,7 +702,9 @@ $("#impSave").addEventListener("click", () => {
   const pick = imp.scenes.filter(x => x.on);
   if (!pick.length) { toast("Tick at least one scene"); return; }
   const target = $("#impDay").value;
-  const findCast = c => S.cast.find(k => k.name.toLowerCase() === c.name.toLowerCase() && (!c.character || !k.character || k.character.toLowerCase() === c.character.toLowerCase()));
+  const lc = v => String(v || "").toLowerCase();
+  // Only a character was named: reuse whoever already plays that character, if anyone.
+  const findCast = c => (c.charOnly && S.cast.find(k => lc(k.character) === lc(c.character))) || S.cast.find(k => lc(k.name) === lc(c.name) && (!c.character || !k.character || k.character === "—" || lc(k.character) === lc(c.character)));
   const dayFor = x => {
     if (target !== "__text") return target;
     const date = x.date || todayStr();
@@ -720,7 +722,7 @@ $("#impSave").addEventListener("click", () => {
     });
     S.scenes.push({id:uid(), dayId, number: x.number || "?", desc: x.desc, time: x.time, cast});
   });
-  S.days.forEach(d => { if (!d.call) { const calls = S.scenes.filter(s => s.dayId === d.id).flatMap(s => s.cast.map(c => c.call)).filter(Boolean).sort(); d.call = calls[0] || "07:00"; } });
+  S.days.forEach(d => { if (!d.call) { const sc = S.scenes.filter(s => s.dayId === d.id); const calls = sc.flatMap(s => s.cast.map(c => c.call)).filter(Boolean).sort(); const times = sc.map(s => s.time).filter(Boolean).sort(); d.call = calls[0] || times[0] || "07:00"; } });
   closeOv($("#ovImport")); $("#impText").value = ""; imp = null;
   touched(); location.hash = "scenes"; toast(`${pick.length} scene${pick.length===1?"":"s"} added`);
 });

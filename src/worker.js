@@ -2,6 +2,8 @@
 // AI runs on Cloudflare Workers AI through the AI binding (free daily allowance, no API key).
 // Optional secret: IMPORT_PASSCODE locks the import endpoint.
 
+import { ruleParse, tidy, looksLikeSchedule } from "./parse.js";
+
 const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 const MAX_CHARS = 20000;
@@ -43,13 +45,25 @@ const SCENE_SCHEMA = {
   },
 };
 
-const SYSTEM = `You turn film shoot schedules, call sheets and rough notes into structured scenes.
+const SYSTEM = `You turn film shoot schedules, call sheets and rough notes into structured scenes. The text is often loose and informal. Do your best with it.
 Rules:
-- Only use what the text says. Never invent scenes, people, times, dates or locations; use an empty string when something is missing.
-- Convert times to 24h HH:MM (e.g. "11.30am" -> "11:30"). Convert dates to YYYY-MM-DD using the reference date given for missing years and words like "tomorrow".
-- A date or location written once above several scenes applies to all scenes under it.
-- Match cast to characters when the text pairs them ("Nivin as Arun", "Arun (Nivin)", "Arun - Nivin").
-- If the text has no scenes, return an empty scenes array and say why in notes.`;
+- Every line that describes something happening (an action, a meeting, a place someone is) is a scene, even without a scene number.
+- A line like "Scene 18" gives the number for the scene after it. If later scenes have no number, number them in order (19, 20, ...) and say so in notes. If no number is given at all, use an empty string.
+- A date and/or location written above the scenes (e.g. "June 19, Kakanad") applies to every scene under it until another one appears.
+- Times can be messy: "9:00AM", "10 AM", "3.30pm", "15:30". Convert to 24h HH:MM. A time next to a scene line is that scene's time.
+- Dates: convert to YYYY-MM-DD. If the year is missing, use the reference date's year, or the next year if that date would be more than a month in the past.
+- Cast: people named in a description are characters in that scene (e.g. "Manju and Hari meet" -> characters Manju and Hari). Put them in character, leave name empty unless an actor is named. Pair actors and characters when the text does ("Nivin as Arun", "Arun (Nivin)").
+- Never invent people, times, dates or locations. Use an empty string for anything missing; a missing field is fine, never skip a scene because of it.
+- Only return an empty scenes array if the text describes no scenes at all.
+
+Example input:
+June 19, Kakanad
+Scene 18
+Hari is talking with friends - 9:00AM
+Manju and Hari Meet at Coffee Shop - 3:30PM
+
+Example output (reference date 2026-12-15):
+{"scenes":[{"number":"18","description":"Hari is talking with friends","time":"09:00","date":"2027-06-19","location":"Kakanad","cast":[{"name":"","character":"Hari","call":""}]},{"number":"19","description":"Manju and Hari meet at Coffee Shop","time":"15:30","date":"2027-06-19","location":"Kakanad","cast":[{"name":"","character":"Manju","call":""},{"name":"","character":"Hari","call":""}]}],"notes":"Scene 19 was numbered in order."}`;
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
@@ -81,19 +95,20 @@ async function importScenes(request, env) {
     });
   } catch (err) {
     const msg = String(err?.message || err);
-    if (/JSON Mode couldn't be met/i.test(msg)) return json({ error: "bad_output", message: "The AI couldn't structure that text. Try again, or paste a smaller part." }, 502);
-    if (/limit|quota|neurons|429/i.test(msg)) return json({ error: "busy", message: "Today's free AI allowance is used up. Try again tomorrow." }, 429);
     console.error("Workers AI error:", msg);
+    // The AI failed: fall back to reading the text with simple rules.
+    const rules = ruleParse(text, today);
+    if (looksLikeSchedule(rules)) return json({ ...rules, notes: `Read with simple rules because the AI wasn't available. ${rules.notes}`.trim() });
+    if (/limit|quota|neurons|429/i.test(msg)) return json({ error: "busy", message: "Today's free AI allowance is used up. Try again tomorrow." }, 429);
     return json({ error: "ai_error", message: "The AI service had a problem. Try again." }, 502);
   }
 
   // Workers AI returns the JSON either as an object or as a string under `response`.
   let data = result?.response ?? result;
-  if (typeof data === "string") {
-    try { data = JSON.parse(data); } catch { return json({ error: "bad_output", message: "The AI reply couldn't be read. Try again." }, 502); }
-  }
-  if (!data || !Array.isArray(data.scenes)) return json({ error: "bad_output", message: "The AI reply couldn't be read. Try again." }, 502);
-  return json({ scenes: data.scenes, notes: typeof data.notes === "string" ? data.notes : "" });
+  if (typeof data === "string") { try { data = JSON.parse(data); } catch { data = null; } }
+  const out = tidy(data, text, today);
+  if (!out.scenes.length) return json({ error: "no_scenes", message: (data && data.notes) || "No scenes found in that text. Put each scene on its own line, like: Hari meets Manju - 3:30 PM" }, 422);
+  return json({ scenes: out.scenes, notes: out.notes });
 }
 
 export default {
