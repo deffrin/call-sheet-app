@@ -114,6 +114,23 @@ input:focus,select:focus{outline:2px solid var(--lavd);outline-offset:0;backgrou
 .toast.show{transform:translateX(-50%)}
 @media(prefers-reduced-motion:reduce){.toast{transition:none}}
 [hidden]{display:none!important}
+.printHead{display:none}
+@media print{
+  :root{color-scheme:light}
+  body{background:#fff;color:#000;font-size:12pt}
+  .wrap{max-width:none;padding:0}
+  header.top,nav.tabs,.hero,.foot,.toast,.ov,.label{display:none!important}
+  .printHead{display:block;font-size:20pt;font-weight:800;margin:0 0 12pt}
+  .cs{border:1px solid #bbb;border-radius:12px;break-inside:avoid;margin-bottom:10pt}
+  .cs .day{background:#eee;padding:8pt 12pt}
+  .cs .body{padding:10pt 12pt}
+  .cs h3{font-size:15pt;margin:4pt 0 8pt}
+  .times div{background:#f3f3f3!important;color:#000!important;border:1px solid #ccc;padding:6pt 10pt}
+  .times strong{font-size:14pt}
+  .av,.chip{display:none}
+  .cs .label{display:block!important;margin:8pt 0 2pt}
+  .cs td{padding:4pt 2pt;border-color:#ddd}
+}
 </style>
 </head>
 <body>
@@ -128,6 +145,18 @@ input:focus,select:focus{outline:2px solid var(--lavd);outline-offset:0;backgrou
     <a href="#my-call-sheet" data-v="my-call-sheet">My Call Sheet</a>
   </nav>
 
+  <section id="v-shared" hidden>
+    <div class="hero lav">
+      <div class="num" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+      </div>
+      <h1 id="shTitle">Call sheet</h1>
+      <p id="shSub"></p>
+      <div class="row"><button class="btn" type="button" id="shPrint">Print</button><a class="btn light" href="./" style="text-decoration:none">Open the app</a></div>
+    </div>
+    <h2 class="printHead" id="shPrintHead"></h2>
+    <div id="sharedList"></div>
+  </section>
   <main>
     <section id="v-shoot-day" hidden>
       <div class="hero mint">
@@ -155,7 +184,13 @@ input:focus,select:focus{outline:2px solid var(--lavd);outline-offset:0;backgrou
         <h1>My Call Sheet</h1>
         <p>Every scene you're in, with your call time and who else is on set.</p>
         <div class="who"><label for="me" style="font-weight:600;flex:none">I'm</label><select id="me"></select></div>
+        <div class="row" id="shareRow" hidden>
+          <button class="btn" type="button" id="shareBtn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>Share</button>
+          <button class="btn light" type="button" id="copyLink">Copy link</button>
+          <button class="btn light" type="button" id="printBtn"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V3h12v6M6 18H4v-7h16v7h-2"/><path d="M6 14h12v7H6z"/></svg>Print</button>
+        </div>
       </div>
+      <h2 class="printHead" id="printHead"></h2>
       <div id="sheetList"></div>
     </section>
   </main>
@@ -297,6 +332,48 @@ function renderScenes(){
   }).join("")).join("");
 }
 
+/* snapshot of one person's call sheet: used for cards, share text, share link and print */
+function buildSheet(meId){
+  const me = castById(meId); if (!me) return null;
+  const mine = S.scenes.filter(s => s.cast.some(x => x.castId === meId) && dayById(s.dayId)).sort((a,b) => sceneKey(a).localeCompare(sceneKey(b)));
+  return {n:me.name, ch:me.character, s:mine.map(sc => {
+    const d = dayById(sc.dayId);
+    return {d:d.date, l:d.location, g:d.call, no:sc.number, ds:sc.desc, t:sc.time, c:sc.cast.find(x => x.castId === meId).call,
+      o:sc.cast.filter(x => x.castId !== meId).map(x => castById(x.castId)).filter(Boolean).map(c => [c.name, c.character, sc.cast.find(x => x.castId === c.id).call]).sort((a,b) => a[2].localeCompare(b[2]))};
+  })};
+}
+const avN = (name, ch) => av({id:name+ch, name});
+function cardsHTML(sh, youLabel){
+  return sh.s.map(x => `<article class="cs">
+      <div class="day"><div><b>${esc(fDate(x.d))}</b><span>${esc(x.l)}</span></div>${dayChip(x.d)}</div>
+      <div class="body">
+        <div class="sn">Scene #${esc(x.no)}</div>
+        <h3>${esc(x.ds)}</h3>
+        <div class="times">
+          <div><small>Scene time</small><strong>${esc(fTime(x.t))}</strong></div>
+          <div class="me"><small>${esc(youLabel)}</small><strong>${esc(fTime(x.c))}</strong></div>
+        </div>
+        <div class="label" style="margin:20px 0 4px">Other cast</div>
+        ${x.o.length ? `<table><tbody>${x.o.map(([n,ch,t]) => `<tr><td><div class="item" style="gap:10px">${avN(n,ch)}<div>${esc(n)}<small>${esc(ch)}</small></div></div></td><td>${esc(fTime(t))}</td></tr>`).join("")}</tbody></table>` : `<p class="sub">Just you in this scene.</p>`}
+        <p class="sub" style="margin-top:12px">General call ${esc(fTime(x.g))}</p>
+      </div>
+    </article>`).join("");
+}
+function sheetText(sh){
+  const lines = [`CALL SHEET: ${sh.n} (${sh.ch})`];
+  let lastDay = "";
+  sh.s.forEach(x => {
+    const day = `${fDate(x.d)}, ${x.l}`;
+    if (day !== lastDay) { lines.push("", day.toUpperCase(), `General call ${fTime(x.g)}`); lastDay = day; }
+    lines.push("", `Scene #${x.no}: ${x.ds}`, `Scene time ${fTime(x.t)}`, `Your call time ${fTime(x.c)}`);
+    if (x.o.length) lines.push("Other cast: " + x.o.map(([n,,t]) => `${n} ${fTime(t)}`).join(", "));
+  });
+  return lines.join("\n");
+}
+const b64e = str => { const by = new TextEncoder().encode(str); let bin = ""; by.forEach(b => bin += String.fromCharCode(b)); return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,""); };
+const b64d = str => { const bin = atob(str.replace(/-/g,"+").replace(/_/g,"/")); return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))); };
+function shareLink(sh){ const u = new URL(location.href); u.hash = ""; u.search = "?sheet=" + b64e(JSON.stringify(sh)); return u.toString(); }
+
 function renderMe(){
   const sel = $("#me");
   const cast = [...S.cast].sort((a,b) => a.name.localeCompare(b.name));
@@ -304,28 +381,13 @@ function renderMe(){
   sel.innerHTML = `<option value="">Choose your name</option>` + cast.map(c => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.character)})</option>`).join("");
   sel.value = S.me || "";
   const list = $("#sheetList");
+  $("#shareRow").hidden = true;
   if (!S.me) { list.innerHTML = `<div class="card empty"><b>Who are you?</b>${cast.length ? "Pick your name above to see your scenes." : "No cast yet. Add cast to a scene, then pick your name here."}${cast.length ? "" : `<div style="margin-top:14px"><a class="btn" href="#scenes" style="text-decoration:none">Go to Scenes</a></div>`}</div>`; return; }
-  const mine = S.scenes.filter(s => s.cast.some(x => x.castId === S.me) && dayById(s.dayId)).sort((a,b) => sceneKey(a).localeCompare(sceneKey(b)));
-  if (!mine.length) { list.innerHTML = `<div class="card empty"><b>You're not in any scenes yet</b>When you're added to a scene, it shows up here.</div>`; return; }
-  list.innerHTML = `<div class="label">Your scenes, ${mine.length}</div>` + mine.map(s => {
-    const d = dayById(s.dayId);
-    const myCall = s.cast.find(x => x.castId === S.me).call;
-    const others = s.cast.filter(x => x.castId !== S.me).map(x => ({...x, c: castById(x.castId)})).filter(x => x.c).sort((a,b) => a.call.localeCompare(b.call));
-    return `<article class="cs">
-      <div class="day"><div><b>${esc(fDate(d.date))}</b><span>${esc(d.location)}</span></div>${dayChip(d.date)}</div>
-      <div class="body">
-        <div class="sn">Scene #${esc(s.number)}</div>
-        <h3>${esc(s.desc)}</h3>
-        <div class="times">
-          <div><small>Scene time</small><strong>${esc(fTime(s.time))}</strong></div>
-          <div class="me"><small>Your call time</small><strong>${esc(fTime(myCall))}</strong></div>
-        </div>
-        <div class="label" style="margin:20px 0 4px">Other cast</div>
-        ${others.length ? `<table><tbody>${others.map(x => `<tr><td><div class="item" style="gap:10px">${av(x.c)}<div>${esc(x.c.name)}<small>${esc(x.c.character)}</small></div></div></td><td>${esc(fTime(x.call))}</td></tr>`).join("")}</tbody></table>` : `<p class="sub">Just you in this scene.</p>`}
-        <p class="sub" style="margin-top:12px">General call ${esc(fTime(d.call))}</p>
-      </div>
-    </article>`;
-  }).join("");
+  const sh = buildSheet(S.me);
+  if (!sh.s.length) { list.innerHTML = `<div class="card empty"><b>You're not in any scenes yet</b>When you're added to a scene, it shows up here.</div>`; return; }
+  $("#shareRow").hidden = false;
+  $("#printHead").textContent = `Call sheet: ${sh.n} (${sh.ch})`;
+  list.innerHTML = `<div class="label">Your scenes, ${sh.s.length}</div>` + cardsHTML(sh, "Your call time");
 }
 
 function renderAll(){
@@ -518,8 +580,42 @@ $("#clearAll").addEventListener("click", e => {
 });
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => { ["#dDel","#sDel"].forEach(s => { $(s).dataset.armed = ""; }); $("#dDel").textContent = "Delete day"; $("#sDel").textContent = "Delete scene"; }));
 
+/* share / print */
+async function doShare(){
+  const sh = buildSheet(S.me); if (!sh) return;
+  const data = {title:`Call sheet: ${sh.n}`, text:sheetText(sh), url:shareLink(sh)};
+  if (navigator.share) { try { await navigator.share(data); return; } catch(e) { if (e.name === "AbortError") return; } }
+  copyText(data.text + "\n\n" + data.url, "Call sheet copied. Paste it into WhatsApp or email.");
+}
+async function copyText(t, msg){
+  try { await navigator.clipboard.writeText(t); toast(msg); }
+  catch(e) { toast("Couldn't copy here. Try from the deployed app."); }
+}
+function doPrint(){ try { window.print(); } catch(e) { toast("Printing isn't available here"); } }
+$("#shareBtn").addEventListener("click", doShare);
+$("#copyLink").addEventListener("click", () => { const sh = buildSheet(S.me); if (sh) copyText(shareLink(sh), "Link copied"); });
+$("#printBtn").addEventListener("click", doPrint);
+$("#shPrint").addEventListener("click", doPrint);
+
+/* shared view: ?sheet=... opens a read-only call sheet, nothing is saved */
+function sharedView(){
+  const q = new URLSearchParams(location.search).get("sheet");
+  if (!q) return false;
+  let sh;
+  try { sh = JSON.parse(b64d(q)); if (!sh || !Array.isArray(sh.s)) throw 0; }
+  catch(e) { toast("That call sheet link is broken"); return false; }
+  document.querySelector("main").hidden = true; document.querySelector("nav.tabs").hidden = true; $(".foot").hidden = true;
+  $("#v-shared").hidden = false;
+  $("#shTitle").textContent = `${sh.n}'s call sheet`;
+  $("#shSub").textContent = `${sh.ch}, ${sh.s.length} scene${sh.s.length === 1 ? "" : "s"}. Shared as a snapshot, so ask for a new link if times change.`;
+  $("#shPrintHead").textContent = `Call sheet: ${sh.n} (${sh.ch})`;
+  $("#sharedList").innerHTML = cardsHTML(sh, `${sh.n}'s call time`);
+  document.title = `Call sheet: ${sh.n}`;
+  return true;
+}
+
 document.addEventListener("click", e => { const a = e.target.closest("[data-act]"); if (!a) return; if (a.dataset.act === "day") openDay(); else if (a.dataset.act === "scene") openScene(); });
-route(); renderAll(); loadPlaces();
+if (!sharedView()) { route(); renderAll(); loadPlaces(); }
 }
 </script>
 </body>
