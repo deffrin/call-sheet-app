@@ -3,5 +3,7 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
+  // Installs dependencies (the Anthropic SDK) before bundling, so a plain `wrangler deploy` works on a fresh clone.
+  "build": { "command": "npm install --no-audit --no-fund" },
   "assets": { "directory": "./public", "binding": "ASSETS" }
 }
