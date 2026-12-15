@@ -220,25 +220,12 @@ const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(
 const AV = ["#a8e8d2","#fcc8a4","#d9c8fb","#f6d38b","#b9dcf7","#f3b9d3"];
 
 /* ---------- storage ---------- */
-function sample(){
-  const t = new Date(); t.setDate(t.getDate() + 1);
-  const d = `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,"0")}-${String(t.getDate()).padStart(2,"0")}`;
-  const day = {id:uid(), date:d, location:"Fort Kochi Beach, Kochi, Kerala", call:"07:00"};
-  const c = [["Mamitha","Malini"],["Nivin","Arun"],["Joju","Varghese"],["Darshana","Reshma"]].map(([name,character]) => ({id:uid(), name, character}));
-  return {
-    sample:true, days:[day], cast:c, me:c[0].id,
-    scenes:[
-      {id:uid(), dayId:day.id, number:"320", desc:"Malini is talking about the struggles in life", time:"12:00", cast:[{castId:c[0].id, call:"11:00"},{castId:c[1].id, call:"11:30"}]},
-      {id:uid(), dayId:day.id, number:"321", desc:"Arun and Varghese argue at the boat jetty", time:"14:30", cast:[{castId:c[1].id, call:"13:30"},{castId:c[2].id, call:"13:45"}]},
-      {id:uid(), dayId:day.id, number:"324", desc:"Malini and Reshma walk back home at dusk", time:"17:15", cast:[{castId:c[0].id, call:"16:15"},{castId:c[3].id, call:"16:30"}]}
-    ]
-  };
-}
+const empty = () => ({days:[], cast:[], scenes:[], me:""});
 let S;
 try { S = JSON.parse(localStorage.getItem(KEY)); } catch(e) { S = null; }
-if (!S || !Array.isArray(S.days)) S = sample();
+if (!S || !Array.isArray(S.days) || S.sample) S = empty(); // older versions seeded sample data
 function save(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e) { toast("Couldn't save in this browser"); } }
-function touched(){ if (S.sample) { S.sample = false; } save(); renderAll(); }
+function touched(){ save(); renderAll(); }
 save();
 
 /* ---------- format ---------- */
@@ -288,12 +275,12 @@ function renderDays(){
       </div>
       <button class="icon" type="button" data-edit-day="${esc(d.id)}" aria-label="Edit day"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button>
     </div>`;
-  }).join("") : `<div class="card empty"><b>No shoot days yet</b>Add the first day to start planning.</div>`;
+  }).join("") : `<div class="card empty"><b>No shoot days yet</b>Add the first day with its date, location and general call time.<div style="margin-top:14px"><button class="btn" type="button" data-act="day">+ Add shoot day</button></div></div>`;
 }
 
 function renderScenes(){
   $("#c-scenes").textContent = S.scenes.length || "";
-  if (!S.scenes.length) { $("#sceneList").innerHTML = `<div class="card empty"><b>No scenes yet</b>${S.days.length ? "Add a scene and give its cast their call times." : "Add a shoot day first, then add scenes to it."}</div>`; return; }
+  if (!S.scenes.length) { $("#sceneList").innerHTML = `<div class="card empty"><b>No scenes yet</b>${S.days.length ? "Add a scene, then find or add cast and give each one a call time." : "Scenes belong to a shoot day, so add a day first."}<div style="margin-top:14px">${S.days.length ? `<button class="btn" type="button" data-act="scene">+ Add scene</button>` : `<a class="btn" href="#shoot-day" style="text-decoration:none">Go to Shoot Day</a>`}</div></div>`; return; }
   const groups = sortDays().map(d => [d, S.scenes.filter(s => s.dayId === d.id).sort((a,b) => sceneKey(a).localeCompare(sceneKey(b)))]).filter(g => g[1].length);
   $("#sceneList").innerHTML = groups.map(([d, list]) => `<div class="label">${esc(fShort(d.date))}, ${esc(d.location.split(",")[0])}</div>` + list.map(s => {
     const cast = s.cast.map(x => ({...x, c: castById(x.castId)})).filter(x => x.c).sort((a,b) => a.call.localeCompare(b.call));
@@ -317,7 +304,7 @@ function renderMe(){
   sel.innerHTML = `<option value="">Choose your name</option>` + cast.map(c => `<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.character)})</option>`).join("");
   sel.value = S.me || "";
   const list = $("#sheetList");
-  if (!S.me) { list.innerHTML = `<div class="card empty"><b>Who are you?</b>${cast.length ? "Pick your name above to see your scenes." : "Add cast in Scenes first."}</div>`; return; }
+  if (!S.me) { list.innerHTML = `<div class="card empty"><b>Who are you?</b>${cast.length ? "Pick your name above to see your scenes." : "No cast yet. Add cast to a scene, then pick your name here."}${cast.length ? "" : `<div style="margin-top:14px"><a class="btn" href="#scenes" style="text-decoration:none">Go to Scenes</a></div>`}</div>`; return; }
   const mine = S.scenes.filter(s => s.cast.some(x => x.castId === S.me) && dayById(s.dayId)).sort((a,b) => sceneKey(a).localeCompare(sceneKey(b)));
   if (!mine.length) { list.innerHTML = `<div class="card empty"><b>You're not in any scenes yet</b>When you're added to a scene, it shows up here.</div>`; return; }
   list.innerHTML = `<div class="label">Your scenes, ${mine.length}</div>` + mine.map(s => {
@@ -343,7 +330,8 @@ function renderMe(){
 
 function renderAll(){
   renderDays(); renderScenes(); renderMe();
-  $("#sampleNote").textContent = S.sample ? "Sample data is loaded. Clear it to start fresh." : "Saved in this browser only.";
+  $("#sampleNote").textContent = "Saved in this browser only.";
+  $("#clearAll").hidden = !(S.days.length || S.cast.length || S.scenes.length);
 }
 
 /* ---------- overlays ---------- */
@@ -525,11 +513,12 @@ $("#me").addEventListener("change", e => { S.me = e.target.value; save(); render
 $("#clearAll").addEventListener("click", e => {
   const b = e.currentTarget;
   if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Tap again to clear everything"; setTimeout(() => { b.dataset.armed = ""; b.textContent = "Clear all data"; }, 4000); return; }
-  S = {sample:false, days:[], cast:[], scenes:[], me:""}; save(); renderAll();
+  S = empty(); save(); renderAll();
   b.dataset.armed = ""; b.textContent = "Clear all data"; toast("All data cleared");
 });
 document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => { ["#dDel","#sDel"].forEach(s => { $(s).dataset.armed = ""; }); $("#dDel").textContent = "Delete day"; $("#sDel").textContent = "Delete scene"; }));
 
+document.addEventListener("click", e => { const a = e.target.closest("[data-act]"); if (!a) return; if (a.dataset.act === "day") openDay(); else if (a.dataset.act === "scene") openScene(); });
 route(); renderAll(); loadPlaces();
 }
 </script>
