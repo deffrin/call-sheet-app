@@ -1,7 +1,8 @@
-import Anthropic from "@anthropic-ai/sdk";
-
 // Serves the static app from ./public and one API route that turns pasted text into scenes.
-// Secrets: ANTHROPIC_API_KEY (required for import), IMPORT_PASSCODE (optional, locks the endpoint).
+// AI runs on Cloudflare Workers AI through the AI binding (free daily allowance, no API key).
+// Optional secret: IMPORT_PASSCODE locks the import endpoint.
+
+const MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 const MAX_CHARS = 20000;
 
@@ -58,7 +59,7 @@ async function importScenes(request, env) {
   if (env.IMPORT_PASSCODE && request.headers.get("x-passcode") !== env.IMPORT_PASSCODE) {
     return json({ error: "passcode", message: "Enter the import passcode." }, 401);
   }
-  if (!env.ANTHROPIC_API_KEY) return json({ error: "not_configured", message: "AI import isn't set up yet. Add the ANTHROPIC_API_KEY secret." }, 503);
+  if (!env.AI) return json({ error: "not_configured", message: "AI import isn't set up. Add the AI binding in wrangler.jsonc." }, 503);
 
   let body;
   try { body = await request.json(); } catch { return json({ error: "bad_request", message: "Send JSON." }, 400); }
@@ -67,29 +68,32 @@ async function importScenes(request, env) {
   if (text.length > MAX_CHARS) return json({ error: "too_long", message: `Paste at most ${MAX_CHARS.toLocaleString()} characters at a time.` }, 413);
   const today = /^\d{4}-\d{2}-\d{2}$/.test(body.today) ? body.today : new Date().toISOString().slice(0, 10);
 
-  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  let result;
   try {
-    const response = await client.beta.messages.create({
-      model: "claude-opus-5-5",
-      max_tokens: 16000,
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      system: SYSTEM,
-      output_config: { effort: "low", format: { type: "json_schema", schema: SCENE_SCHEMA } },
-      messages: [{ role: "user", content: `Reference date (today): ${today}\n\n<schedule>\n${text}\n</schedule>` }],
+    result = await env.AI.run(MODEL, {
+      messages: [
+        { role: "system", content: SYSTEM },
+        { role: "user", content: `Reference date (today): ${today}\n\n<schedule>\n${text}\n</schedule>` },
+      ],
+      response_format: { type: "json_schema", json_schema: SCENE_SCHEMA },
+      max_tokens: 4096,
+      temperature: 0,
     });
-    if (response.stop_reason === "refusal") return json({ error: "refused", message: "The AI couldn't process this text." }, 422);
-    if (response.stop_reason === "max_tokens") return json({ error: "too_long", message: "That text has too many scenes for one import. Try pasting it in parts." }, 413);
-    const out = response.content.find((b) => b.type === "text");
-    const parsed = JSON.parse(out?.text ?? "");
-    return json(parsed);
   } catch (err) {
-    if (err instanceof Anthropic.RateLimitError) return json({ error: "busy", message: "The AI is busy. Try again in a minute." }, 429);
-    if (err instanceof Anthropic.AuthenticationError) return json({ error: "not_configured", message: "The ANTHROPIC_API_KEY secret is invalid." }, 503);
-    if (err instanceof SyntaxError) return json({ error: "bad_output", message: "The AI reply couldn't be read. Try again." }, 502);
-    if (err instanceof Anthropic.APIError) return json({ error: "ai_error", message: "The AI service had a problem. Try again." }, 502);
-    throw err;
+    const msg = String(err?.message || err);
+    if (/JSON Mode couldn't be met/i.test(msg)) return json({ error: "bad_output", message: "The AI couldn't structure that text. Try again, or paste a smaller part." }, 502);
+    if (/limit|quota|neurons|429/i.test(msg)) return json({ error: "busy", message: "Today's free AI allowance is used up. Try again tomorrow." }, 429);
+    console.error("Workers AI error:", msg);
+    return json({ error: "ai_error", message: "The AI service had a problem. Try again." }, 502);
   }
+
+  // Workers AI returns the JSON either as an object or as a string under `response`.
+  let data = result?.response ?? result;
+  if (typeof data === "string") {
+    try { data = JSON.parse(data); } catch { return json({ error: "bad_output", message: "The AI reply couldn't be read. Try again." }, 502); }
+  }
+  if (!data || !Array.isArray(data.scenes)) return json({ error: "bad_output", message: "The AI reply couldn't be read. Try again." }, 502);
+  return json({ scenes: data.scenes, notes: typeof data.notes === "string" ? data.notes : "" });
 }
 
 export default {
